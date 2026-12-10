@@ -19,3 +19,12 @@ LSC1 的所有多字节字段为小端。头长 40 字节，顺序为标记 LSC1
 计划 JSON 版本为 1。用 campaign 标识试验，tickHz 给出频率，maxDriftPpm 和 maxAnchorSpanNs 约束校时，maxPhaseDeltaNs 和 maxLevelDeltaMm 给出两次运行的比较容差。纳秒预算用非负十进制字符串。cycles 中每项包括 lane、cycle、setpointMm 和方向 rise 或 fall。feedback 对应 drive、settle、finish，列出合法的执行符号名。envelope 规定各次绝对验收范围，driveNs、settleNs、finishNs 自请求起计，sampleGapNs 是整个周期允许的最大水位采样间隔，settleErrorMm 是稳定时采样相对目标的绝对误差上限。
 
 比较按计划登记的线别和周期配对。在同一报告中，比较先查执行阶段，再基于稳定阶段之前的最近一个水位样本核对读数。证据不足与样本不达标分别表示。某一线处于不可判断的状态时，其他完整周期的结论仍会保留。
+
+## 证据档案与符号补证
+
+档案容器标记为 LPR1，末尾 32 字节是前面全部字节的 SHA-256。头部依次为标记、u16 版本、u16 字段数、每项 u32 长度。版本 1 字段顺序为计划、基准采集、基准 ELF、候选采集、候选 ELF、报告。版本 2 在两侧 ELF 与报告之间插入基准调试工件和候选调试工件两个字段；无补证的一侧存放单字节 0，有补证时存放完整调试 ELF。现场运行的剥离版映像始终留在原 ELF 字段，不会被调试工件替换。
+
+补证受理要求调试工件为合规 ELF，其 GNU 构建 ID 同时等于同侧采集头和运行映像的构建 ID，运行映像不含任何 `ls_` 函数符号，且工件的每个函数区间都落在运行映像的可执行段内。同名程序但构建 ID 不同的来件拒绝入档；同一侧重复提交同一工件幂等，提交不同工件报冲突。
+
+版本 2 报告的每条固件执行反馈携带 `provenance`：`direct` 表示原始映像直接解析，`supplemented` 表示由调试工件解析并附带工件的构建 ID、SHA-256 与函数数，`unresolved` 表示两侧都无法解释。周期的 `attestations` 只列 drive、settle、finish 三类反馈，`usable` 为 false 时给出阻断原因（如 `unbracketed`、`unresolved-symbol`）。采集丢失另以 `source-loss` 问题登记，补证不改变周期因丢失得到的待核结论。
+

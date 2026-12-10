@@ -8,31 +8,34 @@ import { summarizeLanes } from '../decision/lane-summary.mjs';
 import { evaluateEnvelope } from '../decision/envelope.mjs';
 import { compareTrials } from '../decision/contrast.mjs';
 
-function summarize(plan, captureBytes, imageBytes) {
+function summarize(plan, captureBytes, imageBytes, supplement = null) {
   const capture = decodeCapture(captureBytes);
   const image = new BenchImage(imageBytes);
   check(capture.build === image.buildId, 'build-mismatch', '采集构建 ID 与提交的 ELF 不相符');
   const alignment = alignCapture(capture, plan);
+  const options = { supplement, provenance: supplement !== null };
   return {
     capture: capture.digest,
     records: capture.records.length,
     image: image.describe(),
+    supplement: supplement?.reference() ?? null,
     clocks: alignment.clocks,
-    ...reconstruct(plan, image, alignment)
+    ...reconstruct(plan, image, alignment, options)
   };
 }
 
-export function comparePair(input, baselineCapture, baselineImage, candidateCapture, candidateImage) {
+export function comparePair(input, baselineCapture, baselineImage, candidateCapture, candidateImage,
+  supplements = { baseline: null, candidate: null }) {
   const plan = new TrialPlan(input);
-  const baseline = summarize(plan, baselineCapture, baselineImage);
-  const candidate = summarize(plan, candidateCapture, candidateImage);
+  const baseline = summarize(plan, baselineCapture, baselineImage, supplements.baseline);
+  const candidate = summarize(plan, candidateCapture, candidateImage, supplements.candidate);
   const decision = compareTrials(plan, baseline, candidate);
   const envelope = {
     baseline: evaluateEnvelope(plan, baseline),
     candidate: evaluateEnvelope(plan, candidate)
   };
   return {
-    version: 1,
+    version: supplements.baseline || supplements.candidate ? 2 : 1,
     campaign: plan.snapshot().campaign,
     plan: plan.digest,
     baseline,

@@ -5,8 +5,26 @@ function track(context, reason, row = null) {
   context.issues.push({ reason, seq: row?.seq ?? null });
 }
 
-function observedRecord(row, image, plan) {
-  const info = row.pc ? image.identify(row.pc) : null;
+function resolveImage(row, image, supplement, provenance) {
+  if (!row.pc) return null;
+  const direct = image.identify(row.pc);
+  if (direct.state === 'resolved') {
+    return provenance
+      ? { ...direct, provenance: 'direct', build: image.buildId, digest: image.digest, pc: asHex(row.pc) }
+      : { ...direct, build: image.buildId, digest: image.digest, pc: asHex(row.pc) };
+  }
+  if (supplement) {
+    const attested = supplement.identify(row.pc, image);
+    if (attested) {
+      return { ...attested, build: image.buildId, digest: image.digest, pc: asHex(row.pc) };
+    }
+  }
+  return { ...direct, build: image.buildId, digest: image.digest, pc: asHex(row.pc) };
+}
+
+function observedRecord(row, image, plan, options = {}) {
+  const { supplement = null, provenance = false } = options;
+  const info = resolveImage(row, image, supplement, provenance);
   let attributionIssue = null;
   if (info && info.state !== 'resolved') {
     attributionIssue = info.state;
@@ -22,7 +40,7 @@ function observedRecord(row, image, plan) {
     atNs: row.ns === null ? null : String(row.ns),
     anchors: row.anchors,
     argument: row.argument,
-    image: info ? { ...info, build: image.buildId, digest: image.digest, pc: asHex(row.pc) } : null,
+    image: info,
     timingIssue: row.timingIssue,
     attributionIssue
   };
@@ -111,7 +129,7 @@ function validateLevels(context, observations, request, finish) {
   }
 }
 
-function buildCycle(spec, trace, losses, overlap) {
+function buildCycle(spec, trace, losses, overlap, options) {
   const context = { ...spec, issues: [] };
   const observations = sequence(trace);
   for (const row of observations) {
@@ -137,7 +155,7 @@ function buildCycle(spec, trace, losses, overlap) {
   if (settle && !level) {
     track(context, 'level-before-settle-missing', settle);
   }
-  return {
+  const result = {
     ...context,
     state: context.issues.length ? 'uncertain' : cancel ? 'cancelled' : 'complete',
     request: request?.seq ?? null,
@@ -149,6 +167,31 @@ function buildCycle(spec, trace, losses, overlap) {
     sample: level?.seq ?? null,
     observations
   };
+  if (options.provenance) {
+    result.attestations = cycleAttestations(observations, context.issues);
+  }
+  return result;
+}
+
+const controlFeedback = new Set(['drive', 'settle', 'finish']);
+
+function cycleAttestations(observations, issues) {
+  const blocked = new Map();
+  for (const issue of issues) {
+    if (issue.seq !== null && !blocked.has(issue.seq)) blocked.set(issue.seq, issue.reason);
+  }
+  return observations
+    .filter(row => row.source === 'firmware' && controlFeedback.has(row.type))
+    .map(row => ({
+      seq: row.seq,
+      stage: row.type,
+      atNs: row.atNs,
+      provenance: row.image?.state === 'resolved' ? row.image.provenance : 'unresolved',
+      symbol: row.image?.state === 'resolved' ? row.image.name : null,
+      artifact: row.image?.provenance === 'supplemented' ? row.image.artifact : null,
+      blockedBy: blocked.get(row.seq) ?? null,
+      usable: !blocked.has(row.seq)
+    }));
 }
 
 function checkLaneOverlap(groups) {
@@ -177,12 +220,12 @@ function checkLaneOverlap(groups) {
   return flagged;
 }
 
-function groupObservations(observed, image, plan) {
+function groupObservations(observed, image, plan, options) {
   const groups = new Map(plan.snapshot().cycles.map(item => [cycleKey(item.lane, item.cycle), []]));
   const losses = [];
   const unmanaged = [];
   for (const row of observed) {
-    const item = observedRecord(row, image, plan);
+    const item = observedRecord(row, image, plan, options);
     if (row.type === 'loss') {
       losses.push(item);
       continue;
@@ -197,8 +240,8 @@ function groupObservations(observed, image, plan) {
   return { groups, losses, unmanaged };
 }
 
-export function reconstruct(plan, image, alignment) {
-  const { groups, losses, unmanaged } = groupObservations(alignment.observed, image, plan);
+export function reconstruct(plan, image, alignment, options = {}) {
+  const { groups, losses, unmanaged } = groupObservations(alignment.observed, image, plan, options);
   const conflicts = checkLaneOverlap(groups);
   const lossIndex = {
     sorted: sequence(losses.filter(row => row.atNs !== null)),
@@ -206,7 +249,7 @@ export function reconstruct(plan, image, alignment) {
   };
   return {
     cycles: plan.snapshot().cycles.map(spec =>
-      buildCycle(spec, groups.get(cycleKey(spec.lane, spec.cycle)), lossIndex, conflicts)),
+      buildCycle(spec, groups.get(cycleKey(spec.lane, spec.cycle)), lossIndex, conflicts, options)),
     unmanaged,
     losses
   };

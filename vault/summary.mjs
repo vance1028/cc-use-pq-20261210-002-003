@@ -21,15 +21,36 @@ function occurrence(records, issues, losses) {
   });
 }
 
+function attestationView(cycles) {
+  const entries = cycles.flatMap(row => row.attestations ?? []);
+  if (!entries.length) return null;
+  const provenance = { direct: 0, supplemented: 0, unresolved: 0 };
+  for (const entry of entries) {
+    provenance[entry.provenance] += 1;
+  }
+  return {
+    provenance,
+    usable: entries.filter(entry => entry.usable).length,
+    blocked: entries.filter(entry => !entry.usable).map(entry => ({
+      seq: entry.seq, reason: entry.blockedBy
+    })),
+    supplemented: entries.filter(entry => entry.provenance === 'supplemented').map(entry => ({
+      seq: entry.seq, symbol: entry.symbol, artifact: entry.artifact.digest
+    }))
+  };
+}
+
 function sideView(data, lane) {
   const cycles = lane === null ? data.cycles : data.cycles.filter(row => row.lane === lane);
   const losses = new Map(data.losses.map(record => [record.seq, record]));
   const unresolved = cycles.flatMap(row =>
     occurrence(row.observations, row.issues, losses).map(issue =>
       ({ lane: row.lane, cycle: row.cycle, ...issue })));
-  return {
+  const view = {
     capture: data.capture,
     build: data.image.build,
+    supplement: data.supplement ?? null,
+    attestations: attestationView(cycles),
     byCycle: countBy(cycles, row => row.state),
     byIssue: countBy(unresolved, row => row.reason),
     unresolved,
@@ -39,6 +60,7 @@ function sideView(data, lane) {
     unmanaged: data.unmanaged.filter(row => lane === null || row.lane === lane)
       .map(row => ({ seq: row.seq, lane: row.lane, cycle: row.cycle, type: row.type }))
   };
+  return view;
 }
 
 export function summarizeReport(report, lane = null) {

@@ -180,6 +180,14 @@ export class BenchImage {
     return { address, name: item.name, state: 'resolved', displacement: asHex(pc - item.begin) };
   }
 
+  functionsCount() {
+    return this.#functions.length;
+  }
+
+  withinCode(pc) {
+    return this.#exec.some(range => range.begin <= pc && pc < range.end);
+  }
+
   describe() {
     return {
       build: this.buildId,

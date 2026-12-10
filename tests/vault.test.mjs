@@ -70,8 +70,8 @@ test('破损字段边界即使自带有效摘要也不会进入回放', () => {
   const primary = proof();
   const outside = relayout(primary.bytes, value => value.writeUInt32LE(0x7fffffff, 8));
   assert.throws(() => inspectProof(outside, sha256(outside)), /长度无效/);
-  const unsupported = relayout(primary.bytes, value => value.writeUInt16LE(2, 4));
-  assert.throws(() => replayProof(unsupported), /格式未知/);
+  const unsupported = relayout(primary.bytes, value => value.writeUInt16LE(3, 4));
+  assert.throws(() => replayProof(unsupported), /未知/);
   const extra = Buffer.concat([primary.bytes.subarray(0, -32), Buffer.from([71])]);
   const appended = Buffer.concat([extra, Buffer.from(sha256(extra), 'hex')]);
   assert.throws(() => replayProof(appended), /多余数据/);

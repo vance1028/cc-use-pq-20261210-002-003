@@ -6,7 +6,10 @@ import { check, decimal, integer, jsonBytes, TrialError } from '../contracts.mjs
 import { reviewWindow } from '../trial/window.mjs';
 import { explain } from '../vault/paired-trial.mjs';
 import { archiveFile, loadFile } from '../vault/files.mjs';
-import { inspectProof, planLimit, produceProof, proofLimit, replayProof } from '../vault/proof.mjs';
+import {
+  inspectProof, planLimit, produceProof, proofLimit, replayProof, supplementProof
+} from '../vault/proof.mjs';
+import { supplementLimit } from '../capture/supplement.mjs';
 
 function loadCapture(path) {
   return loadFile(path, captureLimits.bytes);
@@ -28,6 +31,22 @@ function runCompare([config, captureA, imageA, captureB, imageB, out]) {
 function runVerify([file, expected]) {
   const { digest, report } = replayProof(loadFile(file, proofLimit), expected);
   return { digest, campaign: report.campaign, decision: report.decision, envelope: report.envelope, lanes: report.lanes, verified: true };
+}
+
+function runSupplement([file, expected, side, debug, out]) {
+  check(side === 'baseline' || side === 'candidate', 'usage', '请选择 baseline 或 candidate');
+  const trial = supplementProof(loadFile(file, proofLimit), side,
+    loadFile(debug, supplementLimit), expected);
+  const save = archiveFile(out, trial.bytes, proofLimit);
+  const view = trial.report[side];
+  return {
+    ...save, side,
+    campaign: trial.report.campaign,
+    debug: view.supplement,
+    decision: trial.report.decision,
+    envelope: trial.report.envelope,
+    lanes: trial.report.lanes
+  };
 }
 
 function runExplain([file, expected, side, input]) {
@@ -90,6 +109,11 @@ const strategies = new Map([
     command: 'compare <计划> <基准采集> <基准ELF> <候选采集> <候选ELF> <输出档案>',
     arity: 6,
     run: runCompare
+  }],
+  ['supplement', {
+    command: 'supplement <档案> <外部摘要> <baseline|candidate> <调试工件ELF> <输出档案>',
+    arity: 5,
+    run: runSupplement
   }],
   ['verify', {
     command: 'verify <档案> <外部摘要>',
